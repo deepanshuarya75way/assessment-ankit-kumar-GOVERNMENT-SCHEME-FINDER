@@ -1,84 +1,101 @@
+
 const User = require('../models/User');
 const jwt = require('jsonwebtoken');
 
-// Generate JWT Token
+// Generate JWT token
 const generateToken = (id) => {
-  return jwt.sign({ id }, process.env.JWT_SECRET || 'fallback_secret', {
-    expiresIn: '30d',
-  });
+  return jwt.sign(
+    { id },
+    process.env.JWT_SECRET || 'fallback_secret',
+    { expiresIn: '30d' }
+  );
 };
 
-// @desc    Register new user
-// @route   POST /api/auth/register
-// @access  Public
+// Register user
 const registerUser = async (req, res) => {
   try {
     const { name, email, password } = req.body;
 
-    // Validation
     if (!name || !email || !password) {
-      return res.status(400).json({ message: 'Please provide all fields' });
+      return res.status(400).json({
+        success: false,
+        message: 'Please provide all fields'
+      });
     }
 
-    // Check if user exists
     const userExists = await User.findOne({ email });
+
     if (userExists) {
-      return res.status(400).json({ message: 'User already exists' });
+      return res.status(400).json({
+        success: false,
+        message: 'User already exists'
+      });
     }
 
-    // Create user
     const user = await User.create({
       name,
       email,
-      password,
+      password
     });
 
-    if (user) {
-      res.status(201).json({
-        _id: user._id,
-        name: user.name,
-        email: user.email,
-        token: generateToken(user._id),
-      });
-    } else {
-      res.status(400).json({ message: 'Invalid user data' });
-    }
+    return res.status(201).json({
+      success: true,
+      _id: user._id,
+      name: user.name,
+      email: user.email,
+      token: generateToken(user._id)
+    });
+
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    console.error('Register Error:', error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: error.message
+    });
   }
 };
 
-// @desc    Login user
-// @route   POST /api/auth/login
-// @access  Public
+// Login user
 const loginUser = async (req, res) => {
   try {
     const { email, password } = req.body;
 
-    // Validation
     if (!email || !password) {
-      return res.status(400).json({ message: 'Please provide all fields' });
+      return res.status(400).json({
+        success: false,
+        message: 'Please provide email and password'
+      });
     }
 
-    // Check for user
     const user = await User.findOne({ email });
 
-    if (user && (await user.matchPassword(password))) {
-      res.json({
+    if (user && await user.matchPassword(password)) {
+      return res.status(200).json({
+        success: true,
         _id: user._id,
         name: user.name,
         email: user.email,
-        token: generateToken(user._id),
+        token: generateToken(user._id)
       });
-    } else {
-      res.status(401).json({ message: 'Invalid email or password' });
     }
+
+    return res.status(401).json({
+      success: false,
+      message: 'Invalid email or password'
+    });
+
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    console.error('Login Error:', error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: error.message
+    });
   }
 };
 
 module.exports = {
   registerUser,
-  loginUser,
+  loginUser
 };

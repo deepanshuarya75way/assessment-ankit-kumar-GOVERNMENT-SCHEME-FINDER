@@ -1,53 +1,125 @@
-import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+
+import { useState, useEffect, useCallback } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { schemeAPI, userAPI } from '../../utils/api';
 import { User, Heart, TrendingUp, Filter } from 'lucide-react';
 
 const Dashboard = () => {
+  const navigate = useNavigate();
+
   const [user, setUser] = useState(null);
   const [eligibleSchemes, setEligibleSchemes] = useState([]);
   const [savedSchemes, setSavedSchemes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [savingId, setSavingId] = useState(null);
 
-  useEffect(() => {
-    fetchDashboardData();
-  }, []);
-
-  const fetchDashboardData = async () => {
+  const fetchDashboardData = useCallback(async () => {
     try {
       setLoading(true);
-      
-      // Fetch user profile
+      setError('');
+
+      const token = localStorage.getItem('token');
+
+      if (!token) {
+        navigate('/login', { replace: true });
+        return;
+      }
+
+      // Get user profile
       const userResponse = await userAPI.getProfile();
-      setUser(userResponse.data);
-      
-      // Fetch eligible schemes based on user profile
+
+      const profile =
+        userResponse.data?.user ||
+        userResponse.data?.data ||
+        userResponse.data;
+
+      if (!profile || !profile._id) {
+        throw new Error('Invalid user profile response');
+      }
+
+      setUser(profile);
+
+      // Get saved schemes
+      const saved = Array.isArray(profile.savedSchemes)
+        ? profile.savedSchemes.map(item =>
+            typeof item === 'object' ? item._id : item
+          ).filter(Boolean)
+        : [];
+
+      setSavedSchemes(saved);
+
+      // Get eligible schemes
       const schemesResponse = await schemeAPI.getEligibleSchemes();
-      setEligibleSchemes(schemesResponse.data.data || []);
-      
-      // Get saved scheme IDs
-      setSavedSchemes(userResponse.data.savedSchemes || []);
-      
+
+      const schemesData =
+        schemesResponse.data?.data ||
+        schemesResponse.data?.schemes ||
+        schemesResponse.data;
+
+      setEligibleSchemes(
+        Array.isArray(schemesData) ? schemesData : []
+      );
+
     } catch (err) {
-      console.error('Dashboard fetch error:', err);
-      setError('Failed to load dashboard data');
+      console.error(
+        'Dashboard error:',
+        err.response?.data || err.message || err
+      );
+
+      if (err.response?.status === 401) {
+        localStorage.removeItem('token');
+        localStorage.removeItem('user');
+
+        navigate('/login', { replace: true });
+        return;
+      }
+
+      setError(
+        err.response?.data?.message ||
+        err.message ||
+        'Unable to load dashboard. Please try again.'
+      );
     } finally {
       setLoading(false);
     }
-  };
+  }, [navigate]);
+
+  useEffect(() => {
+    fetchDashboardData();
+  }, [fetchDashboardData]);
 
   const handleSaveScheme = async (schemeId) => {
+    if (savingId) return;
+
     try {
-      if (savedSchemes.includes(schemeId)) {
+      setSavingId(schemeId);
+
+      const alreadySaved = savedSchemes.includes(schemeId);
+
+      if (alreadySaved) {
         await userAPI.unsaveScheme(schemeId);
-        setSavedSchemes(savedSchemes.filter(id => id !== schemeId));
+
+        setSavedSchemes(prev =>
+          prev.filter(id => id !== schemeId)
+        );
       } else {
         await userAPI.saveScheme(schemeId);
-        setSavedSchemes([...savedSchemes, schemeId]);
+
+        setSavedSchemes(prev => [...prev, schemeId]);
       }
     } catch (err) {
-      console.error('Save scheme error:', err);
+      console.error(
+        'Save scheme error:',
+        err.response?.data || err
+      );
+
+      setError(
+        err.response?.data?.message ||
+        'Unable to update saved schemes.'
+      );
+    } finally {
+      setSavingId(null);
     }
   };
 
@@ -55,21 +127,28 @@ const Dashboard = () => {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <div className="text-center">
-          <div className="animate-spin rounded-full h-16 w-16 border-b-2 border-blue-600 mx-auto"></div>
-          <p className="mt-4 text-gray-600">Loading your dashboard...</p>
+          <div className="animate-spin rounded-full h-16 w-16 border-b-4 border-blue-600 mx-auto" />
+          <p className="mt-4 text-gray-600">
+            Loading your dashboard...
+          </p>
         </div>
       </div>
     );
   }
 
-  if (error) {
+  if (error && !user) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="text-center">
-          <p className="text-red-600 text-lg">{error}</p>
+      <div className="min-h-screen flex items-center justify-center p-4">
+        <div className="bg-white rounded-xl shadow-lg p-8 text-center max-w-md w-full">
+          <h2 className="text-xl font-bold text-red-600 mb-3">
+            Dashboard Loading Failed
+          </h2>
+
+          <p className="text-gray-600">{error}</p>
+
           <button
             onClick={fetchDashboardData}
-            className="mt-4 px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+            className="mt-5 px-6 py-3 bg-blue-600 text-white rounded-lg"
           >
             Retry
           </button>
@@ -81,220 +160,188 @@ const Dashboard = () => {
   return (
     <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 py-8">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        
-        {/* Welcome Section */}
+
+        {error && (
+          <div className="bg-red-50 text-red-700 p-4 rounded-lg mb-6">
+            {error}
+          </div>
+        )}
+
+        {/* Welcome */}
         <div className="bg-white rounded-xl shadow-lg p-6 mb-8">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <div className="flex items-center space-x-4">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div className="flex items-center gap-4">
               <div className="bg-blue-100 p-3 rounded-full">
                 <User className="w-8 h-8 text-blue-600" />
               </div>
+
               <div>
                 <h1 className="text-3xl font-bold text-gray-900">
-                  Welcome, {user?.name}!
+                  Welcome, {user?.name || 'User'}!
                 </h1>
-                <p className="text-gray-600 mt-1">
-                  Here are schemes personalized for your profile
+                <p className="text-gray-600">
+                  Your personalized government schemes
                 </p>
               </div>
             </div>
+
             <Link
               to="/profile"
-              className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition w-full sm:w-auto text-center"
+              className="px-5 py-3 bg-blue-600 text-white rounded-lg"
             >
               Edit Profile
             </Link>
           </div>
         </div>
 
-        {/* User Profile Summary */}
+        {/* Profile */}
         <div className="bg-white rounded-xl shadow-lg p-6 mb-8">
-          <div className="flex items-center space-x-2 mb-4">
-            <Filter className="w-5 h-5 text-blue-600" />
-            <h2 className="text-xl font-semibold text-gray-900">Your Profile</h2>
+          <div className="flex items-center gap-2 mb-5">
+            <Filter className="text-blue-600" />
+            <h2 className="text-xl font-semibold">Your Profile</h2>
           </div>
-          
+
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <div className="bg-blue-50 p-4 rounded-lg">
-              <p className="text-sm text-gray-600">Age</p>
-              <p className="text-2xl font-bold text-blue-600">{user?.age} years</p>
-            </div>
-            
-            <div className="bg-green-50 p-4 rounded-lg">
-              <p className="text-sm text-gray-600">Annual Income</p>
-              <p className="text-2xl font-bold text-green-600">
-                ₹{user?.income?.toLocaleString('en-IN')}
-              </p>
-            </div>
-            
-            <div className="bg-purple-50 p-4 rounded-lg">
-              <p className="text-sm text-gray-600">State</p>
-              <p className="text-lg font-bold text-purple-600">{user?.state}</p>
-            </div>
-            
-            <div className="bg-orange-50 p-4 rounded-lg">
-              <p className="text-sm text-gray-600">Category</p>
-              <p className="text-lg font-bold text-orange-600">{user?.category}</p>
-            </div>
+            {[
+              { label: 'Age', value: user?.age ? `${user.age} years` : 'Not provided' },
+              { label: 'Annual Income', value: user?.income != null ? `₹${Number(user.income).toLocaleString('en-IN')}` : 'Not provided' },
+              { label: 'State', value: user?.state || 'Not provided' },
+              { label: 'Category', value: user?.category || 'Not provided' }
+            ].map(item => (
+              <div key={item.label} className="bg-blue-50 p-4 rounded-lg">
+                <p className="text-sm text-gray-600">{item.label}</p>
+                <p className="text-lg font-bold text-blue-700">
+                  {item.value}
+                </p>
+              </div>
+            ))}
           </div>
 
           {user?.gender && (
-            <div className="mt-4 flex items-center space-x-4 text-sm text-gray-600">
-              <span>Gender: <strong>{user.gender}</strong></span>
-              {user?.occupation && (
-                <span>Occupation: <strong>{user.occupation}</strong></span>
+            <p className="mt-4 text-gray-600">
+              Gender: <strong>{user.gender}</strong>
+              {user.occupation && (
+                <> | Occupation: <strong>{user.occupation}</strong></>
               )}
-            </div>
+            </p>
           )}
         </div>
 
-        {/* Stats Cards */}
+        {/* Statistics */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
           <div className="bg-white rounded-xl shadow-lg p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-gray-600 text-sm">Eligible Schemes</p>
-                <p className="text-3xl font-bold text-blue-600 mt-2">
-                  {eligibleSchemes.length}
-                </p>
-              </div>
-              <div className="bg-blue-100 p-3 rounded-full">
-                <TrendingUp className="w-8 h-8 text-blue-600" />
-              </div>
-            </div>
-            <p className="text-sm text-gray-500 mt-4">
-              Based on your profile criteria
+            <TrendingUp className="text-blue-600 w-8 h-8 mb-3" />
+            <p className="text-gray-600">Eligible Schemes</p>
+            <p className="text-3xl font-bold text-blue-600">
+              {eligibleSchemes.length}
             </p>
           </div>
 
           <div className="bg-white rounded-xl shadow-lg p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-gray-600 text-sm">Saved Schemes</p>
-                <p className="text-3xl font-bold text-green-600 mt-2">
-                  {savedSchemes.length}
-                </p>
-              </div>
-              <div className="bg-green-100 p-3 rounded-full">
-                <Heart className="w-8 h-8 text-green-600" />
-              </div>
-            </div>
-            <p className="text-sm text-gray-500 mt-4">
-              Schemes you've bookmarked
+            <Heart className="text-green-600 w-8 h-8 mb-3" />
+            <p className="text-gray-600">Saved Schemes</p>
+            <p className="text-3xl font-bold text-green-600">
+              {savedSchemes.length}
             </p>
           </div>
 
           <div className="bg-white rounded-xl shadow-lg p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-gray-600 text-sm">Match Rate</p>
-                <p className="text-3xl font-bold text-purple-600 mt-2">
-                  {eligibleSchemes.length > 0 
-                    ? Math.round((eligibleSchemes.length / 30) * 100) 
-                    : 0}%
-                </p>
-              </div>
-              <div className="bg-purple-100 p-3 rounded-full">
-                <Filter className="w-8 h-8 text-purple-600" />
-              </div>
-            </div>
-            <p className="text-sm text-gray-500 mt-4">
-              Of total schemes available
+            <Filter className="text-purple-600 w-8 h-8 mb-3" />
+            <p className="text-gray-600">Match Rate</p>
+            <p className="text-3xl font-bold text-purple-600">
+              {Math.round((eligibleSchemes.length / 30) * 100)}%
             </p>
           </div>
         </div>
 
         {/* Eligible Schemes */}
         <div className="bg-white rounded-xl shadow-lg p-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-6 gap-2">
-            <h2 className="text-2xl font-bold text-gray-900">
+          <div className="flex justify-between items-center mb-6">
+            <h2 className="text-2xl font-bold">
               Your Eligible Schemes
             </h2>
+
             <Link
               to="/schemes"
-              className="text-blue-600 hover:text-blue-700 font-semibold"
+              className="text-blue-600 font-semibold"
             >
-              View All Schemes →
+              View All →
             </Link>
           </div>
 
           {eligibleSchemes.length === 0 ? (
             <div className="text-center py-12">
-              <Filter className="w-16 h-16 text-gray-400 mx-auto mb-4" />
-              <h3 className="text-xl font-semibold text-gray-700 mb-2">
+              <Filter className="w-14 h-14 text-gray-400 mx-auto mb-4" />
+              <h3 className="text-xl font-semibold">
                 No Eligible Schemes Found
               </h3>
-              <p className="text-gray-600 mb-6">
-                Update your profile to see personalized recommendations
+              <p className="text-gray-600 mt-2">
+                Update your profile to discover suitable schemes.
               </p>
+
               <Link
                 to="/profile"
-                className="px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+                className="inline-block mt-5 px-6 py-3 bg-blue-600 text-white rounded-lg"
               >
                 Update Profile
               </Link>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {eligibleSchemes.slice(0, 6).map((scheme) => (
-                <div
-                  key={scheme._id}
-                  className="border border-gray-200 rounded-xl p-5 hover:shadow-lg transition"
-                >
-                  <div className="flex items-start justify-between mb-3">
-                    <span className="px-3 py-1 bg-blue-100 text-blue-700 text-xs font-semibold rounded-full">
-                      {scheme.category}
-                    </span>
-                    <button
-                      onClick={() => handleSaveScheme(scheme._id)}
-                      className={`p-2 rounded-full transition ${
-                        savedSchemes.includes(scheme._id)
-                          ? 'bg-red-100 text-red-600'
-                          : 'bg-gray-100 text-gray-400 hover:bg-red-100 hover:text-red-600'
-                      }`}
-                    >
-                      <Heart
-                        className="w-5 h-5"
-                        fill={savedSchemes.includes(scheme._id) ? 'currentColor' : 'none'}
-                      />
-                    </button>
+              {eligibleSchemes.slice(0, 6).map(scheme => {
+                const isSaved = savedSchemes.includes(scheme._id);
+
+                return (
+                  <div
+                    key={scheme._id}
+                    className="border rounded-xl p-5 hover:shadow-lg transition"
+                  >
+                    <div className="flex justify-between mb-3">
+                      <span className="px-3 py-1 bg-blue-100 text-blue-700 text-xs rounded-full">
+                        {scheme.category || 'Government Scheme'}
+                      </span>
+
+                      <button
+                        onClick={() => handleSaveScheme(scheme._id)}
+                        disabled={savingId === scheme._id}
+                        aria-label={isSaved ? 'Unsave scheme' : 'Save scheme'}
+                        className="p-2 rounded-full bg-gray-100 disabled:opacity-50"
+                      >
+                        <Heart
+                          className="w-5 h-5"
+                          fill={isSaved ? 'currentColor' : 'none'}
+                          color={isSaved ? 'red' : 'gray'}
+                        />
+                      </button>
+                    </div>
+
+                    <h3 className="text-lg font-bold mb-2">
+                      {scheme.name}
+                    </h3>
+
+                    <p className="text-gray-600 text-sm mb-4">
+                      {scheme.description}
+                    </p>
+
+                    <div className="flex justify-between items-center">
+                      <span className="text-xs bg-gray-100 px-2 py-1 rounded">
+                        {scheme.schemeType || 'Scheme'}
+                      </span>
+
+                      <Link
+                        to={`/schemes/${scheme._id}`}
+                        className="text-blue-600 font-semibold text-sm"
+                      >
+                        View Details →
+                      </Link>
+                    </div>
                   </div>
-
-                  <h3 className="text-lg font-bold text-gray-900 mb-2">
-                    {scheme.name}
-                  </h3>
-                  
-                  <p className="text-gray-600 text-sm mb-4 line-clamp-2">
-                    {scheme.description}
-                  </p>
-
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs text-gray-500 bg-gray-100 px-2 py-1 rounded">
-                      {scheme.schemeType}
-                    </span>
-                    <Link
-                      to={`/schemes/${scheme._id}`}
-                      className="text-blue-600 hover:text-blue-700 text-sm font-semibold"
-                    >
-                      View Details →
-                    </Link>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {eligibleSchemes.length > 6 && (
-            <div className="text-center mt-8">
-              <Link
-                to="/schemes"
-                className="px-8 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition inline-block"
-              >
-                View All {eligibleSchemes.length} Eligible Schemes
-              </Link>
+                );
+              })}
             </div>
           )}
         </div>
+
       </div>
     </div>
   );

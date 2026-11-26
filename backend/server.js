@@ -1,9 +1,10 @@
+
 const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
 const dotenv = require('dotenv');
 
-// Load environment variables FIRST
+// Load environment variables
 dotenv.config();
 
 // Passport setup
@@ -21,59 +22,127 @@ const adminRoutes = require('./routes/adminRoutes');
 
 const app = express();
 
-// ✅ Enable trust proxy for Render/Cloud environments
+// Trust proxy for Render/Cloud environments
 app.enable('trust proxy');
 
-// Middleware
+// CORS configuration
 const corsOptions = {
   origin: (origin, callback) => {
-    const frontendUrl = (process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '');
-    if (!origin || origin.replace(/\/$/, '') === frontendUrl) {
+    const allowedOrigins = [
+      'http://localhost:5173',
+      'http://localhost:5174',
+      process.env.FRONTEND_URL
+    ]
+      .filter(Boolean)
+      .map(url => url.replace(/\/$/, ''));
+
+    if (!origin || allowedOrigins.includes(origin.replace(/\/$/, ''))) {
       callback(null, true);
     } else {
-      callback(new Error('Not allowed by CORS'));
+      callback(new Error(`Not allowed by CORS: ${origin}`));
     }
   },
-  credentials: true,
+  credentials: true
 };
 
+// Middleware
 app.use(cors(corsOptions));
 
+// IMPORTANT: Parse JSON and form data BEFORE routes
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-// Initialize Passport (ONLY ONCE)
+// Initialize Passport
 app.use(passport.initialize());
 
-// ✅ Routes
+// Request logging (useful for debugging)
+app.use((req, res, next) => {
+  console.log(`${req.method} ${req.url}`);
+  next();
+});
+
+// Health check route
+app.get('/', (req, res) => {
+  res.json({
+    success: true,
+    message: 'Government Scheme Finder API is running!',
+    database: mongoose.connection.readyState === 1
+      ? 'Connected'
+      : 'Disconnected'
+  });
+});
+
+// API Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/schemes', schemeRoutes);
 app.use('/api/user', userRoutes);
 app.use('/api/admin', adminRoutes);
 
-// ✅ Test route
-app.get('/', (req, res) => {
-  res.json({ message: 'Government Scheme Finder API is running!' });
+// Handle undefined routes
+app.use((req, res) => {
+  res.status(404).json({
+    success: false,
+    message: 'API route not found'
+  });
 });
 
-// ✅ MongoDB Connection
-mongoose.connect(process.env.MONGODB_URI)
-  .then(() => {
+// Global error handler
+app.use((err, req, res, next) => {
+  console.error('Server Error:', err.message);
+
+  res.status(err.status || 500).json({
+    success: false,
+    message: err.message || 'Internal Server Error'
+  });
+});
+
+// MongoDB connection
+const MONGO_URI = process.env.MONGO_URI;
+
+if (!MONGO_URI) {
+  console.error('❌ MONGO_URI is missing in backend/.env');
+  process.exit(1);
+}
+
+// Server configuration
+const PORT = process.env.PORT || 8000;
+
+async function startServer() {
+  try {
+    await mongoose.connect(MONGO_URI);
+
     console.log('✅ MongoDB Connected Successfully!');
 
-    // Start auto-sync
+    // Start automatic scheme synchronization
     scheduleAutoSync();
-  })
-  .catch((err) => {
-    console.log('❌ MongoDB Connection Error:', err.message);
-  });
 
-// ✅ Start Server (ONLY if not running on Vercel)
-if (process.env.NODE_ENV !== 'production' || !process.env.VERCEL) {
-  const PORT = process.env.PORT || 8000;
-  app.listen(PORT, () => {
-    console.log(`🚀 Server is running on port ${PORT}`);
-  });
+    // Start Express server
+    if (process.env.NODE_ENV !== 'production' || !process.env.VERCEL) {
+      app.listen(PORT, '0.0.0.0', () => {
+        console.log(`🚀 Server is running on port ${PORT}`);
+        console.log(`🌐 API URL: http://localhost:${PORT}`);
+      });
+    }
+
+  } catch (error) {
+    console.error('❌ MongoDB Connection Error:', error.message);
+    process.exit(1);
+  }
 }
+
+// MongoDB runtime error handler
+mongoose.connection.on('error', (error) => {
+  console.error('MongoDB runtime error:', error.message);
+});
+
+// Graceful shutdown
+process.on('SIGINT', async () => {
+  console.log('Shutting down server...');
+  await mongoose.connection.close();
+  process.exit(0);
+});
+
+// Start application
+startServer();
 
 module.exports = app;

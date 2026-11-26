@@ -3,42 +3,56 @@ const User = require('../models/User');
 const { fetchMockSchemes } = require('../services/mockAPIService');
 
 // Get all schemes with filters
+
 const getAllSchemes = async (req, res) => {
   try {
     const { category, search, state } = req.query;
-    
-    let query = { isActive: true };
-    
+
+    const query = { isActive: true };
+
     if (category && category !== 'All') {
       query.category = category;
     }
-    
+
     if (search) {
       query.$or = [
         { name: { $regex: search, $options: 'i' } },
         { description: { $regex: search, $options: 'i' } }
       ];
     }
-    
+
     if (state) {
-      query.$or = [
-        { 'eligibility.states': state },
-        { 'eligibility.states': { $size: 0 } }
+      query.$and = [
+        {
+          $or: [
+            { 'eligibility.states': state },
+            { 'eligibility.states': { $size: 0 } },
+            { 'eligibility.states': { $exists: false } }
+          ]
+        }
       ];
     }
-    
-    const schemes = await Scheme.find(query).sort({ createdAt: -1 });
-    
-    res.json({
+
+    const schemes = await Scheme.find(query)
+      .sort({ createdAt: -1 })
+      .lean();
+
+    return res.status(200).json({
       success: true,
       count: schemes.length,
       data: schemes
     });
+
   } catch (error) {
     console.error('Get all schemes error:', error);
-    res.status(500).json({ success: false, message: 'Server error' });
+
+    return res.status(500).json({
+      success: false,
+      message: error.message
+    });
   }
 };
+
 
 // Get single scheme by ID
 const getSchemeById = async (req, res) => {
